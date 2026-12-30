@@ -65,6 +65,7 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Skills
                 if (!movement.IsNested || IncludeSliders)
                     currentStrain += calculateAdjustedDifficulty(osuCurrent, movement) * (1 - decay);
 
+                // TODO: idk about this..
                 if (current.BaseObject is Slider)
                     sliderStrains.Add(currentStrain);
 

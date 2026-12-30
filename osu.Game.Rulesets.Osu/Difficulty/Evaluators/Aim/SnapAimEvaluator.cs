@@ -48,7 +48,7 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Evaluators.Aim
                 snapDifficulty += osuCurrObj.SmallCircleBonus * 2.3;
             }
 
-            snapDifficulty *= highBpmBonus(osuCurrObj.AdjustedDeltaTime);
+            snapDifficulty *= highBpmBonus(currentMovement.Time);
 
             return snapDifficulty;
         }

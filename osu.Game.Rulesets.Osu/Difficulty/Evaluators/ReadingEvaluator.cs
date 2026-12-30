@@ -263,7 +263,9 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Evaluators
 
                 if (loopMovement.PreviousMovement != null && currentFirstMovement.PreviousMovement != null)
                 {
-                    double angleDifference = Math.Abs(currentFirstMovement.Angle(currentFirstMovement.PreviousMovement) - loopMovement.Angle(loopMovement.PreviousMovement));
+                    double loopAngle = loopMovement.Angle(loopMovement.PreviousMovement);
+
+                    double angleDifference = Math.Abs(currentFirstMovement.Angle(currentFirstMovement.PreviousMovement) - loopAngle);
                     double angleDifferenceAlternating = Math.PI;
 
                     if (loopMovementPrev1?.PreviousMovement != null && loopMovementPrev2?.PreviousMovement != null)
@@ -272,7 +274,7 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Evaluators
                         double loopObjPrev1Angle = loopMovementPrev1.Angle(loopMovementPrev1.PreviousMovement);
                         double loopObjPrev2Angle = loopMovementPrev2.Angle(loopMovementPrev2.PreviousMovement);
 
-                        angleDifferenceAlternating = Math.Abs(loopObjPrev1Angle - loopObjPrev0Angle);
+                        angleDifferenceAlternating = Math.Abs(loopObjPrev1Angle - loopAngle);
                         angleDifferenceAlternating += Math.Abs(loopObjPrev2Angle - loopObjPrev0Angle);
 
                         double weight = 1.0;
@@ -289,7 +291,7 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Evaluators
                     constantAngleCount += Math.Cos(3 * Math.Min(double.DegreesToRadians(30), Math.Min(angleDifference, angleDifferenceAlternating) * stackFactor)) * longIntervalFactor;
                 }
 
-                currentTimeGap = current.StartTime - loopMovement.StartTime;
+                currentTimeGap = current.StartTime - loopMovement.EndTime;
 
                 loopMovementPrev2 = loopMovementPrev1;
                 loopMovementPrev1 = loopMovement;

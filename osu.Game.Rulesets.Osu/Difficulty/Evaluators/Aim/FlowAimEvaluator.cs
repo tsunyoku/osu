@@ -190,9 +190,9 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Evaluators.Aim
 
         private static double calculateOverlapFactor(Movement first, Movement second)
         {
-            double objectRadius = first.StartRadius;
+            double objectRadius = first.EndRadius;
 
-            double distance = Vector2.Distance(first.StartPosition, second.StartPosition);
+            double distance = Vector2.Distance(first.EndPosition, second.EndPosition);
             return Math.Clamp(1 - DiffUtils.Pow(Math.Max(distance - objectRadius, 0) / objectRadius, 2), 0, 1);
         }
     }

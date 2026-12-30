@@ -404,7 +404,7 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Preprocessing
 
             // set path to movement length ratio after we're done removing all the redundant movements
             double movementDistance = lastDifficultyObject.Movements.Count > 1
-                ? lastDifficultyObject.Movements.Where(x => x.IsNested).Sum(x => x.Distance) + (redundant_slider_radius / scalingFactor)
+                ? lastDifficultyObject.Movements.Where(x => x.IsNested).Sum(x => x.Distance) + redundant_slider_radius
                 : headToHeadMovement.Distance;
 
             if (movementDistance > redundant_slider_radius)
