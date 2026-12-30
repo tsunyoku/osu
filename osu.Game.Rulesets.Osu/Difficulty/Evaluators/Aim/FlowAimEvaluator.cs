@@ -32,31 +32,29 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Evaluators.Aim
 
             double flowDifficulty = currVelocity;
 
+            flowDifficulty *= calculateRhythmChangeBonus(currentMovement, lastMovement);
+            flowDifficulty *= calculateAngularVelocityBonus(currentMovement, lastMovement, lastLastMovement);
+
+            flowDifficulty += calculateAcuteAngleBonus(
+                currentMovement,
+                lastMovement,
+                lastLastMovement,
+                nextMovement,
+                currVelocity,
+                prevVelocity);
+
+            flowDifficulty += calculateVelocityChangeBonus(
+                currentMovement,
+                lastMovement,
+                currVelocity,
+                prevVelocity,
+                calculateOverlapWeight(currentMovement, lastMovement, lastLastMovement));
+
+            // Final velocity is being raised to a power because flow difficulty scales harder with both high distance and time, and we want to account for that
+            flowDifficulty = DiffUtils.Pow(flowDifficulty, 1.32);
+
             if (!currentMovement.IsNested && !lastMovement.IsNested)
-            {
-                flowDifficulty *= calculateRhythmChangeBonus(currentMovement, lastMovement);
-                flowDifficulty *= calculateAngularVelocityBonus(currentMovement, lastMovement, lastLastMovement);
-
-                flowDifficulty += calculateAcuteAngleBonus(
-                    currentMovement,
-                    lastMovement,
-                    lastLastMovement,
-                    nextMovement,
-                    currVelocity,
-                    prevVelocity);
-
-                flowDifficulty += calculateVelocityChangeBonus(
-                    currentMovement,
-                    lastMovement,
-                    currVelocity,
-                    prevVelocity,
-                    calculateOverlapWeight(currentMovement, lastMovement, lastLastMovement));
-
-                // Final velocity is being raised to a power because flow difficulty scales harder with both high distance and time, and we want to account for that
-                flowDifficulty = DiffUtils.Pow(flowDifficulty, 1.32);
-
                 flowDifficulty += osuCurrObj.SmallCircleBonus;
-            }
 
             // Reduce difficulty for low spacing since spacing below radius is always to be flowed
             return flowDifficulty * DiffUtils.Smootherstep(currentMovement.Distance, 0, OsuDifficultyHitObject.NORMALISED_RADIUS);
