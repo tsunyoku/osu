@@ -53,7 +53,7 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Evaluators.Aim
             // Final velocity is being raised to a power because flow difficulty scales harder with both high distance and time, and we want to account for that
             flowDifficulty = DiffUtils.Pow(flowDifficulty, 1.32);
 
-            if (!currentMovement.IsNested && !lastMovement.IsNested)
+            if (!currentMovement.IsNested)
                 flowDifficulty += osuCurrObj.SmallCircleBonus;
 
             // Reduce difficulty for low spacing since spacing below radius is always to be flowed
