@@ -41,30 +41,46 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Skills
             if (Mods.Any(m => m is OsuModAutopilot))
                 return;
 
-            double decay = strainDecay(((OsuDifficultyHitObject)current).AdjustedDeltaTime);
+            var osuCurrent = (OsuDifficultyHitObject)current;
 
-            currentStrain *= decay;
-            currentStrain += calculateAdjustedDifficulty(current) * (1 - decay);
+            if (current.BaseObject is Spinner)
+            {
+                const double skill_multiplier_spinner = 30.0;
 
-            if (current.BaseObject is Slider)
-                sliderStrains.Add(currentStrain);
+                double decay = strainDecay(osuCurrent.AdjustedDeltaTime);
 
-            PushStrain(currentStrain, current.StartTime);
+                currentStrain *= decay;
+                currentStrain += SpinnerEvaluator.EvaluateDifficultyOf(current) * skill_multiplier_spinner * (1 - decay);
+
+                PushStrain(currentStrain, current.StartTime);
+                return;
+            }
+
+            foreach (var movement in osuCurrent.Movements)
+            {
+                double decay = strainDecay(movement.Time);
+
+                currentStrain *= decay;
+
+                if (!movement.IsNested || IncludeSliders)
+                    currentStrain += calculateAdjustedDifficulty(osuCurrent, movement) * (1 - decay);
+
+                if (current.BaseObject is Slider)
+                    sliderStrains.Add(currentStrain);
+
+                PushStrain(currentStrain, movement.EndTime);
+            }
         }
 
-        private double calculateAdjustedDifficulty(DifficultyHitObject current)
+        private double calculateAdjustedDifficulty(OsuDifficultyHitObject obj, Movement movement)
         {
             const double skill_multiplier_snap = 83.5;
             const double skill_multiplier_agility = 39.9;
             const double skill_multiplier_flow = 277.0;
-            const double skill_multiplier_spinner = 30.0;
 
-            if (current.BaseObject is Spinner)
-                return SpinnerEvaluator.EvaluateDifficultyOf(current) * skill_multiplier_spinner;
-
-            double snapDifficulty = SnapAimEvaluator.EvaluateDifficultyOf(current, IncludeSliders) * skill_multiplier_snap;
-            double agilityDifficulty = AgilityEvaluator.EvaluateDifficultyOf(current) * skill_multiplier_agility;
-            double flowDifficulty = FlowAimEvaluator.EvaluateDifficultyOf(current, IncludeSliders) * skill_multiplier_flow;
+            double snapDifficulty = SnapAimEvaluator.EvaluateDifficultyOf(obj, movement) * skill_multiplier_snap;
+            double agilityDifficulty = AgilityEvaluator.EvaluateDifficultyOf(obj, movement) * skill_multiplier_agility;
+            double flowDifficulty = FlowAimEvaluator.EvaluateDifficultyOf(obj, movement) * skill_multiplier_flow;
 
             double totalDifficulty = calculateTotalValue(snapDifficulty, agilityDifficulty, flowDifficulty);
 
@@ -74,7 +90,7 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Skills
                 totalDifficulty *= 1.0 - magnetisedStrength;
             }
 
-            totalDifficulty *= 0.985 + DiffUtils.Pow(Math.Max(0, ((OsuDifficultyHitObject)current).OverallDifficulty), 2) / 4000;
+            totalDifficulty *= 0.985 + DiffUtils.Pow(Math.Max(0, obj.OverallDifficulty), 2) / 4000;
 
             return totalDifficulty;
         }

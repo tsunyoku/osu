@@ -16,70 +16,58 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Evaluators.Aim
         /// <summary>
         /// Evaluates difficulty of "flow aim" - aiming pattern where player doesn't stop their cursor on every object and instead "flows" through them.
         /// </summary>
-        public static double EvaluateDifficultyOf(DifficultyHitObject current, bool withSliderTravelDistance)
+        public static double EvaluateDifficultyOf(DifficultyHitObject current, Movement currentMovement)
         {
-            var osuNextObj = (OsuDifficultyHitObject?)current.Next();
             var osuCurrObj = (OsuDifficultyHitObject)current;
-            var osuLastObj = (OsuDifficultyHitObject?)current.Previous();
-            var osuLastLastObj = (OsuDifficultyHitObject?)current.Previous(1);
 
-            if (current.BaseObject is Spinner || osuLastObj == null || osuLastLastObj == null)
+            var nextMovement = currentMovement.NextMovement;
+            var lastMovement = currentMovement.PreviousMovement;
+            var lastLastMovement = lastMovement?.PreviousMovement;
+
+            if (current.BaseObject is Spinner || lastMovement == null || lastLastMovement == null)
                 return 0;
 
-            double currDistance = withSliderTravelDistance ? osuCurrObj.LazyJumpDistance : osuCurrObj.JumpDistance;
-            double prevDistance = withSliderTravelDistance ? osuLastObj.LazyJumpDistance : osuLastObj.JumpDistance;
-
-            double currVelocity = calculateVelocity(
-                osuCurrObj,
-                osuLastObj,
-                currDistance,
-                withSliderTravelDistance);
-
-            double prevVelocity = prevDistance / osuLastObj.AdjustedDeltaTime;
+            double currVelocity = currentMovement.Distance / currentMovement.Time;
+            double prevVelocity = lastMovement.Distance / lastMovement.Time;
 
             double flowDifficulty = currVelocity;
 
-            flowDifficulty *= calculateRhythmChangeBonus(osuCurrObj, osuLastObj);
-            flowDifficulty *= calculateAngularVelocityBonus(osuCurrObj, osuLastObj);
-
-            flowDifficulty += calculateAcuteAngleBonus(
-                osuCurrObj,
-                osuLastObj,
-                osuLastLastObj,
-                osuNextObj,
-                currVelocity,
-                prevVelocity,
-                withSliderTravelDistance);
-
-            flowDifficulty += calculateVelocityChangeBonus(
-                osuCurrObj,
-                osuLastObj,
-                currVelocity,
-                prevVelocity,
-                currDistance,
-                calculateOverlapWeight(osuCurrObj, osuLastObj, osuLastLastObj),
-                withSliderTravelDistance);
-
-            if (osuCurrObj.BaseObject is Slider slider && withSliderTravelDistance)
+            if (!currentMovement.IsNested && !lastMovement.IsNested)
             {
-                flowDifficulty += calculateSliderBonus(osuCurrObj, slider);
+                flowDifficulty *= calculateRhythmChangeBonus(currentMovement, lastMovement);
+                flowDifficulty *= calculateAngularVelocityBonus(currentMovement, lastMovement, lastLastMovement);
+
+                flowDifficulty += calculateAcuteAngleBonus(
+                    currentMovement,
+                    lastMovement,
+                    lastLastMovement,
+                    nextMovement,
+                    currVelocity,
+                    prevVelocity);
+
+                flowDifficulty += calculateVelocityChangeBonus(
+                    currentMovement,
+                    lastMovement,
+                    currVelocity,
+                    prevVelocity,
+                    calculateOverlapWeight(currentMovement, lastMovement, lastLastMovement));
+
+                // Final velocity is being raised to a power because flow difficulty scales harder with both high distance and time, and we want to account for that
+                flowDifficulty = DiffUtils.Pow(flowDifficulty, 1.32);
+
+                flowDifficulty += osuCurrObj.SmallCircleBonus;
             }
 
-            // Final velocity is being raised to a power because flow difficulty scales harder with both high distance and time, and we want to account for that
-            flowDifficulty = DiffUtils.Pow(flowDifficulty, 1.32);
-
-            flowDifficulty += osuCurrObj.SmallCircleBonus;
-
             // Reduce difficulty for low spacing since spacing below radius is always to be flowed
-            return flowDifficulty * DiffUtils.Smootherstep(currDistance, 0, OsuDifficultyHitObject.NORMALISED_RADIUS);
+            return flowDifficulty * DiffUtils.Smootherstep(currentMovement.Distance, 0, OsuDifficultyHitObject.NORMALISED_RADIUS);
         }
 
-        private static double calculateRhythmChangeBonus(OsuDifficultyHitObject current, OsuDifficultyHitObject last)
+        private static double calculateRhythmChangeBonus(Movement current, Movement last)
         {
             const double maximum_rhythm_change_bonus = 0.1;
 
             double bonus = DiffUtils.Pow(
-                (Math.Max(current.AdjustedDeltaTime, last.AdjustedDeltaTime) - Math.Min(current.AdjustedDeltaTime, last.AdjustedDeltaTime)) / 50,
+                (Math.Max(current.Time, last.Time) - Math.Min(current.Time, last.Time)) / 50,
                 4);
 
             return 1 + Math.Min(maximum_rhythm_change_bonus, bonus);
@@ -89,37 +77,38 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Evaluators.Aim
         /// Scales flow difficulty by angular velocity.
         /// This nerfs consistent angles whilst buffing "erratic" flow.
         /// </summary>
-        private static double calculateAngularVelocityBonus(OsuDifficultyHitObject current, OsuDifficultyHitObject last)
+        private static double calculateAngularVelocityBonus(Movement current, Movement last, Movement lastLast)
         {
-            if (current.Angle == null || last.Angle == null)
-                return 1;
+            double currAngle = current.Angle(last);
+            double lastAngle = last.Angle(lastLast);
 
-            double angleDifference = Math.Abs(current.Angle.Value - last.Angle.Value);
+            double angleDifference = Math.Abs(currAngle - lastAngle);
             double angleDifferenceAdjusted = Math.Sin(angleDifference / 2) * 180.0;
-            double angularVelocity = angleDifferenceAdjusted / (current.AdjustedDeltaTime * 0.1);
+            double angularVelocity = angleDifferenceAdjusted / (current.Time * 0.1);
 
             return 0.75 + 0.3 * Math.Log10(1 + angularVelocity / 2.0);
         }
 
         private static double calculateAcuteAngleBonus(
-            OsuDifficultyHitObject current,
-            OsuDifficultyHitObject last,
-            OsuDifficultyHitObject lastLast,
-            OsuDifficultyHitObject? next,
+            Movement current,
+            Movement last,
+            Movement lastLast,
+            Movement? next,
             double currVelocity,
-            double prevVelocity,
-            bool withSliderTravelDistance)
+            double prevVelocity)
         {
             const double acute_angle_multiplier = 0.78;
 
-            if (current.Angle == null || next?.Angle == null)
+            if (next == null)
                 return 0;
 
-            double nextDistance = withSliderTravelDistance ? next.LazyJumpDistance : next.JumpDistance;
-            double nextVelocity = calculateVelocity(next, current, nextDistance, withSliderTravelDistance);
+            double nextAngle = next.Angle(current);
+            double currAngle = current.Angle(last);
 
-            double currAcuteness = AngleUtils.CalculateAcuteness(current.Angle.Value);
-            double nextAcuteness = AngleUtils.CalculateAcuteness(next.Angle.Value);
+            double nextVelocity = next.Distance / next.Time;
+
+            double currAcuteness = AngleUtils.CalculateAcuteness(currAngle);
+            double nextAcuteness = AngleUtils.CalculateAcuteness(nextAngle);
 
             double acuteness;
             double overlapWeight;
@@ -164,67 +153,35 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Evaluators.Aim
         }
 
         private static double calculateVelocityChangeBonus(
-            OsuDifficultyHitObject current,
-            OsuDifficultyHitObject previous,
+            Movement current,
+            Movement previous,
             double currVelocity,
             double prevVelocity,
-            double currDistance,
-            double overlappedNotesWeight,
-            bool withSliderTravelDistance)
+            double overlappedNotesWeight)
         {
             const double velocity_change_multiplier = 2.0;
 
             if (Math.Max(prevVelocity, currVelocity) == 0)
                 return 0;
 
-            if (withSliderTravelDistance)
-                currVelocity = currDistance / current.AdjustedDeltaTime;
-
             const double velocity_distance_cap = OsuDifficultyHitObject.NORMALISED_DIAMETER * 1.1;
 
-            currVelocity = Math.Min(currVelocity, velocity_distance_cap / current.AdjustedDeltaTime);
-            prevVelocity = Math.Min(prevVelocity, velocity_distance_cap / previous.AdjustedDeltaTime);
+            currVelocity = Math.Min(currVelocity, velocity_distance_cap / current.Time);
+            prevVelocity = Math.Min(prevVelocity, velocity_distance_cap / previous.Time);
 
             // Scale with ratio of difference compared to 0.5 * max dist.
             double distRatio = DiffUtils.Smoothstep(Math.Abs(prevVelocity - currVelocity) / Math.Max(prevVelocity, currVelocity), 0, 1);
 
             double velocityChangeBonus = Math.Abs(prevVelocity - currVelocity) * distRatio;
 
-            velocityChangeBonus *= DiffUtils.Pow(Math.Min(current.AdjustedDeltaTime, previous.AdjustedDeltaTime) / Math.Max(current.AdjustedDeltaTime, previous.AdjustedDeltaTime), 3);
+            velocityChangeBonus *= DiffUtils.Pow(Math.Min(current.Time, previous.Time) / Math.Max(current.Time, previous.Time), 3);
 
             return velocityChangeBonus *
                    overlappedNotesWeight *
                    velocity_change_multiplier;
         }
 
-        private static double calculateSliderBonus(OsuDifficultyHitObject current, Slider slider)
-        {
-            const double slider_multiplier = 1.0;
-
-            // Bonus for repeat sliders until a better per nested object strain system can be achieved.
-            double adjustedTravelDistance = current.LazyTravelDistance * Math.Max(1, DiffUtils.Pow(slider.RepeatCount, 0.3));
-
-            // Reward sliders based on velocity.
-            double sliderBonus = adjustedTravelDistance / current.LazyTravelTime;
-
-            return sliderBonus * slider_multiplier;
-        }
-
-        private static double calculateVelocity(OsuDifficultyHitObject current, OsuDifficultyHitObject previous, double currDistance, bool withSliderTravelDistance)
-        {
-            double currVelocity = currDistance / current.AdjustedDeltaTime;
-
-            // If the last object is a slider, then we extend the travel velocity through the slider into the current object.
-            if (previous.BaseObject is Slider && withSliderTravelDistance)
-            {
-                double sliderDistance = previous.LazyTravelDistance + current.LazyJumpDistance;
-                currVelocity = Math.Max(currVelocity, sliderDistance / current.AdjustedDeltaTime);
-            }
-
-            return currVelocity;
-        }
-
-        private static double calculateOverlapWeight(OsuDifficultyHitObject current, OsuDifficultyHitObject previous, OsuDifficultyHitObject lastLast)
+        private static double calculateOverlapWeight(Movement current, Movement previous, Movement lastLast)
         {
             double o1 = calculateOverlapFactor(current, previous);
             double o2 = calculateOverlapFactor(current, lastLast);
@@ -233,13 +190,11 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Evaluators.Aim
             return 1 - DiffUtils.Pow((o1 + o2 + o3) / 3, 2);
         }
 
-        private static double calculateOverlapFactor(OsuDifficultyHitObject first, OsuDifficultyHitObject second)
+        private static double calculateOverlapFactor(Movement first, Movement second)
         {
-            var firstBase = (OsuHitObject)first.BaseObject;
-            var secondBase = (OsuHitObject)second.BaseObject;
-            double objectRadius = firstBase.Radius;
+            double objectRadius = first.StartRadius;
 
-            double distance = Vector2.Distance(firstBase.StackedPosition, secondBase.StackedPosition);
+            double distance = Vector2.Distance(first.StartPosition, second.StartPosition);
             return Math.Clamp(1 - DiffUtils.Pow(Math.Max(distance - objectRadius, 0) / objectRadius, 2), 0, 1);
         }
     }

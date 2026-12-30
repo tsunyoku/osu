@@ -57,6 +57,9 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Evaluators
 
                 cumulativeStrainTime += lastObj.AdjustedDeltaTime;
 
+                var currentObjectFirstMovement = currentObj.Movements[0];
+                var osuCurrentFirstMovement = osuCurrent.Movements[0];
+
                 double jumpDistance = (osuHitObject.StackedPosition - currentHitObject.StackedEndPosition).Length;
 
                 // We want to nerf objects that can be easily seen within the Flashlight circle radius.
@@ -64,16 +67,19 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Evaluators
                     smallDistNerf = Math.Min(1.0, jumpDistance / flashlight_radius);
 
                 // We also want to nerf stacks so that only the first object of the stack is accounted for.
-                double stackNerf = Math.Min(1.0, (currentObj.LazyJumpDistance / scalingFactor) / 25.0);
+                double stackNerf = Math.Min(1.0, (currentObjectFirstMovement.Distance / scalingFactor) / 25.0);
 
                 // Bonus based on how visible the object is.
                 double opacityBonus = 1.0 + max_opacity_bonus * (1.0 - osuCurrent.OpacityAt(currentHitObject.StartTime, hiddenWithoutSettings));
 
                 flashlightDifficulty += stackNerf * opacityBonus * scalingFactor * jumpDistance / cumulativeStrainTime;
 
-                if (currentObj.Angle != null && osuCurrent.Angle != null)
+                if (currentObjectFirstMovement.PreviousMovement != null && osuCurrentFirstMovement.PreviousMovement != null)
                 {
-                    double angleDifference = Math.Abs(currentObj.Angle.Value - osuCurrent.Angle.Value);
+                    double currentMovementAngle = currentObjectFirstMovement.Angle(currentObjectFirstMovement.PreviousMovement);
+                    double osuCurrentMovementAngle = osuCurrentFirstMovement.Angle(osuCurrentFirstMovement.PreviousMovement);
+
+                    double angleDifference = Math.Abs(currentMovementAngle - osuCurrentMovementAngle);
 
                     angleRepeatCount += DiffUtils.ReverseLerp(angleDifference, double.DegreesToRadians(2), 0) *
                                         Math.Max(1.0 - 0.1 * i, 0.0); // Objects further back in time should count less for the nerf.
@@ -105,14 +111,22 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Evaluators
 
         private static double calculateSliderBonus(OsuDifficultyHitObject osuCurrent, Slider slider, double scalingFactor)
         {
+            if (osuCurrent.Movements.Count <= 1)
+                return 0;
+
+            // TODO: i'm pretty sure this is wrong in some form
+
             const double slider_multiplier = 2.5;
             const double repeat_nerf = 0.1;
 
+            var nestedMovements = osuCurrent.Movements.Skip(1);
+            double distance = nestedMovements.Sum(x => x.Distance);
+
             // Invert the scaling factor to determine the true travel distance independent of circle size.
-            double pixelTravelDistance = osuCurrent.LazyTravelDistance / scalingFactor / (slider.RepeatCount + 1);
+            double pixelTravelDistance = distance / scalingFactor / (slider.RepeatCount + 1);
 
             // Longer and faster sliders require more memorisation.
-            double sliderBonus = DiffUtils.Pow(osuCurrent.LazyTravelDistance, 0.8) *
+            double sliderBonus = DiffUtils.Pow(distance, 0.8) *
                                  DiffUtils.Logistic(slider.Velocity * osuCurrent.ClockRate, 1.2, 10.0);
 
             // Nerf sliders whose movement is easily seen from the Flashlight radius and slider follow circle.

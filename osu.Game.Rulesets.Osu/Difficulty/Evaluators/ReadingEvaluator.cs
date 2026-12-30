@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using osu.Game.Rulesets.Difficulty.Preprocessing;
 using osu.Game.Rulesets.Difficulty.Utils;
 using osu.Game.Rulesets.Osu.Difficulty.Preprocessing;
@@ -20,10 +21,16 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Evaluators
             if (current.BaseObject is Spinner)
                 return 0;
 
+            var prevObj = (OsuDifficultyHitObject?)current.Previous();
+
+            if (prevObj == null)
+                return 0;
+
             var currObj = (OsuDifficultyHitObject)current;
             var nextObj = (OsuDifficultyHitObject?)current.Next();
 
-            double velocity = Math.Max(1, currObj.JumpDistance / currObj.AdjustedDeltaTime); // Only allow velocity to buff
+            // TODO: this was intentionally changed to not use `LazyJumpDistance`...
+            double velocity = Math.Max(1, currObj.LazyJumpDistance / currObj.AdjustedDeltaTime); // Only allow velocity to buff
 
             double currentVisibleObjectDensity = retrieveCurrentVisibleObjectDensity(currObj);
             double pastObjectDifficultyInfluence = getPastObjectDifficultyInfluence(currObj);
@@ -40,7 +47,25 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Evaluators
 
             double preemptDifficulty = calculatePreemptDifficulty(currObj, constantAngleNerfFactor, currObj.Preempt);
 
-            double readingDifficulty = DiffUtils.Norm(1.5, preemptDifficulty, hiddenDifficulty, noteDensityDifficulty);
+            double sliderDifficulty = 0;
+
+            if (current.BaseObject is Slider slider && currObj.Movements.Count > 1)
+            {
+                double sliderVelocity = currObj.Movements.Skip(1).Sum(x => x.Distance) / currObj.Movements.Skip(1).Sum(x => x.Time);
+                double ratioMultiplier = Math.Pow(Math.Pow(1.5 - (1.5 * currObj.PathLengthToMovementLengthRatio), 5), Math.Max(1, sliderVelocity));
+                sliderDifficulty = ratioMultiplier;
+
+                double repeatedSliderBonus = 1 + slider.RepeatCount;
+                sliderDifficulty += repeatedSliderBonus;
+            }
+
+            if (prevObj.BaseObject is Slider prevSlider)
+            {
+                double previousRepeatedSliderBonus = 1 + prevSlider.RepeatCount;
+                sliderDifficulty += velocity * previousRepeatedSliderBonus * 0.6;
+            }
+
+            double readingDifficulty = DiffUtils.Norm(1.5, preemptDifficulty, hiddenDifficulty, noteDensityDifficulty, sliderDifficulty);
 
             return readingDifficulty;
         }
@@ -99,7 +124,8 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Evaluators
             double preemptDifficulty = DiffUtils.Pow(Math.Max(preempt_starting_point - preempt, 0) / 1000, 2.5) * preempt_multiplier;
 
             // Velocity bonus, as harder patterns are harder to read
-            double velocityFactor = (currObj.JumpDistance / currObj.AdjustedDeltaTime) * highBpmBonus(currObj.AdjustedDeltaTime) * 10;
+            // TODO: this was intentionally changed to not use `LazyJumpDistance`...
+            double velocityFactor = (currObj.LazyJumpDistance / currObj.AdjustedDeltaTime) * highBpmBonus(currObj.AdjustedDeltaTime) * 10;
 
             // Diminishing returns on preempt difficulty above the velocity baseline,
             // to limit easy maps with extremely high AR
@@ -217,54 +243,56 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Evaluators
             const double maximum_angle_relevancy_time = 200;
 
             double constantAngleCount = 0;
-            int index = 0;
             double currentTimeGap = 0;
 
-            OsuDifficultyHitObject loopObjPrev0 = current;
-            OsuDifficultyHitObject? loopObjPrev1 = null;
-            OsuDifficultyHitObject? loopObjPrev2 = null;
+            var currentFirstMovement = current.Movements[0];
+
+            Movement? loopMovement = currentFirstMovement;
+            Movement? loopMovementPrev1 = null;
+            Movement? loopMovementPrev2 = null;
 
             while (currentTimeGap < minimum_angle_relevancy_time)
             {
-                var loopObj = (OsuDifficultyHitObject?)current.Previous(index);
+                loopMovement = loopMovement.PreviousMovement;
 
-                if (loopObj == null)
+                if (loopMovement == null)
                     break;
 
                 // Account less for objects that are close to the time limit.
-                double longIntervalFactor = 1 - DiffUtils.ReverseLerp(loopObj.AdjustedDeltaTime, maximum_angle_relevancy_time, minimum_angle_relevancy_time);
+                double longIntervalFactor = 1 - DiffUtils.ReverseLerp(loopMovement.Time, maximum_angle_relevancy_time, minimum_angle_relevancy_time);
 
-                if (loopObj.Angle != null && current.Angle != null)
+                if (loopMovement.PreviousMovement != null && currentFirstMovement.PreviousMovement != null)
                 {
-                    double angleDifference = Math.Abs(current.Angle.Value - loopObj.Angle.Value);
+                    double angleDifference = Math.Abs(currentFirstMovement.Angle(currentFirstMovement.PreviousMovement) - loopMovement.Angle(loopMovement.PreviousMovement));
                     double angleDifferenceAlternating = Math.PI;
 
-                    if (loopObjPrev0.Angle != null && loopObjPrev1?.Angle != null && loopObjPrev2?.Angle != null)
+                    if (loopMovementPrev1?.PreviousMovement != null && loopMovementPrev2?.PreviousMovement != null)
                     {
-                        angleDifferenceAlternating = Math.Abs(loopObjPrev1.Angle.Value - loopObj.Angle.Value);
-                        angleDifferenceAlternating += Math.Abs(loopObjPrev2.Angle.Value - loopObjPrev0.Angle.Value);
+                        double loopObjPrev0Angle = loopMovement.Angle(loopMovement.PreviousMovement);
+                        double loopObjPrev1Angle = loopMovementPrev1.Angle(loopMovementPrev1.PreviousMovement);
+                        double loopObjPrev2Angle = loopMovementPrev2.Angle(loopMovementPrev2.PreviousMovement);
+
+                        angleDifferenceAlternating = Math.Abs(loopObjPrev1Angle - loopObjPrev0Angle);
+                        angleDifferenceAlternating += Math.Abs(loopObjPrev2Angle - loopObjPrev0Angle);
 
                         double weight = 1.0;
 
-                        // Be sure that one of the angles is very sharp, when other is wide
-                        weight *= DiffUtils.ReverseLerp(Math.Min(loopObj.Angle.Value, loopObjPrev0.Angle.Value) * 180 / Math.PI, 20, 5);
-                        weight *= DiffUtils.ReverseLerp(Math.Max(loopObj.Angle.Value, loopObjPrev0.Angle.Value) * 180 / Math.PI, 60, 120);
+                        weight *= DiffUtils.ReverseLerp(Math.Min(loopObjPrev0Angle, loopObjPrev0Angle) * 180 / Math.PI, 20, 5);
+                        weight *= DiffUtils.ReverseLerp(Math.Max(loopObjPrev0Angle, loopObjPrev0Angle) * 180 / Math.PI, 60, 120);
 
                         // Lerp between max angle difference and rescaled alternating difference, with more harsh scaling compared to normal difference
                         angleDifferenceAlternating = double.Lerp(Math.PI, 0.1 * angleDifferenceAlternating, weight);
                     }
 
-                    double stackFactor = DiffUtils.Smootherstep(loopObj.LazyJumpDistance, 0, OsuDifficultyHitObject.NORMALISED_RADIUS);
+                    double stackFactor = DiffUtils.Smootherstep(loopMovement.Distance, 0, OsuDifficultyHitObject.NORMALISED_RADIUS);
 
                     constantAngleCount += Math.Cos(3 * Math.Min(double.DegreesToRadians(30), Math.Min(angleDifference, angleDifferenceAlternating) * stackFactor)) * longIntervalFactor;
                 }
 
-                currentTimeGap = current.StartTime - loopObj.StartTime;
-                index++;
+                currentTimeGap = current.StartTime - loopMovement.StartTime;
 
-                loopObjPrev2 = loopObjPrev1;
-                loopObjPrev1 = loopObjPrev0;
-                loopObjPrev0 = loopObj;
+                loopMovementPrev2 = loopMovementPrev1;
+                loopMovementPrev1 = loopMovement;
             }
 
             return Math.Clamp(2 / constantAngleCount, 0.2, 1);

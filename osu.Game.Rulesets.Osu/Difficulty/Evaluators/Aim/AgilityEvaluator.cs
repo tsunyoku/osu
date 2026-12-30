@@ -15,7 +15,7 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Evaluators.Aim
         /// <summary>
         /// Evaluates the difficulty of fast aiming
         /// </summary>
-        public static double EvaluateDifficultyOf(DifficultyHitObject current)
+        public static double EvaluateDifficultyOf(DifficultyHitObject current, Movement currentMovement)
         {
             const double previous_delta_influence = 0.5;
 
@@ -23,47 +23,52 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Evaluators.Aim
                 return 0;
 
             var osuCurrObj = (OsuDifficultyHitObject)current;
-            var osuPrevObj = (OsuDifficultyHitObject?)current.Previous();
+            var previousMovement = currentMovement.PreviousMovement;
+            var previousPreviousMovement = previousMovement?.PreviousMovement;
 
             // Assume that the player always uses at least the full great hitwindow for the movement
-            double currentDelta = Math.Max(osuCurrObj.AdjustedDeltaTime, osuCurrObj.HitWindowGreat);
+            double currentDelta = Math.Max(currentMovement.Time, osuCurrObj.HitWindowGreat);
 
             // For objects that are stacked we want to reduce the agility difficulty slightly by combining delta times of both objects together
             // Because we can assume that they likely would be done in one movement.
             double previousDelta = 0;
 
-            if (osuPrevObj != null)
+            if (previousMovement != null)
             {
-                previousDelta = osuPrevObj.AdjustedDeltaTime *
-                                DiffUtils.ReverseLerp(osuPrevObj.LazyJumpDistance, OsuDifficultyHitObject.NORMALISED_RADIUS, 0);
+                previousDelta = previousMovement.Time *
+                                DiffUtils.ReverseLerp(previousMovement.Distance, OsuDifficultyHitObject.NORMALISED_RADIUS, 0);
             }
 
             double combinedDelta = currentDelta + previousDelta * previous_delta_influence;
 
-            double angleSwitchingBonus = calculateAngleSwitchingBonus(osuCurrObj, osuPrevObj);
+            double angleSwitchingBonus = calculateAngleSwitchingBonus(currentMovement, previousMovement, previousPreviousMovement);
 
             double agilityDifficulty = (1 + angleSwitchingBonus) * 20_000_000 / DiffUtils.Pow(combinedDelta, 3.3);
 
-            agilityDifficulty += osuCurrObj.SmallCircleBonus * 5.0;
+            if (!currentMovement.IsNested)
+                agilityDifficulty += osuCurrObj.SmallCircleBonus * 5.0;
 
             return agilityDifficulty;
         }
 
-        private static double calculateAngleSwitchingBonus(OsuDifficultyHitObject osuCurrObj, OsuDifficultyHitObject? osuPrevObj)
+        private static double calculateAngleSwitchingBonus(Movement currentMovement, Movement? previousMovement, Movement? previousPreviousMovement)
         {
             const double angle_switching_bonus = 0.8;
 
-            if (osuCurrObj.Angle == null || osuPrevObj?.Angle == null)
+            if (previousMovement == null || previousPreviousMovement == null)
                 return 0;
 
-            double acutenessDifference = 1 - Math.Min(AngleUtils.CalculateAcuteness(osuCurrObj.Angle.Value), DiffUtils.Pow(AngleUtils.CalculateAcuteness(osuPrevObj.Angle.Value), 3));
+            double currAngle = currentMovement.Angle(previousMovement);
+            double prevAngle = previousMovement.Angle(previousPreviousMovement);
 
-            double rhythmDifferencePenalty = DiffUtils.Pow(Math.Min(osuCurrObj.AdjustedDeltaTime, osuPrevObj.AdjustedDeltaTime) / Math.Max(osuCurrObj.AdjustedDeltaTime, osuPrevObj.AdjustedDeltaTime),
+            double acutenessDifference = 1 - Math.Min(AngleUtils.CalculateAcuteness(currAngle), DiffUtils.Pow(AngleUtils.CalculateAcuteness(prevAngle), 3));
+
+            double rhythmDifferencePenalty = DiffUtils.Pow(Math.Min(currentMovement.Time, previousMovement.Time) / Math.Max(currentMovement.Time, previousMovement.Time),
                 3);
 
             return acutenessDifference *
                    rhythmDifferencePenalty *
-                   DiffUtils.ReverseLerp(osuPrevObj.LazyJumpDistance, OsuDifficultyHitObject.NORMALISED_RADIUS, OsuDifficultyHitObject.NORMALISED_DIAMETER) *
+                   DiffUtils.ReverseLerp(previousMovement.Distance, OsuDifficultyHitObject.NORMALISED_RADIUS, OsuDifficultyHitObject.NORMALISED_DIAMETER) *
                    angle_switching_bonus;
         }
     }
